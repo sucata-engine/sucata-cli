@@ -255,6 +255,88 @@ graphic.rect = function(tex, x, y, w, h, z, rotation, scale_x, scale_y, origin_x
     tiled == true, tile_w, tile_h)
 end
 
+local js_shape = js.shape
+local sqrt = math.sqrt
+local shape_tex, shape_r, shape_g, shape_b, shape_a = 0, 1, 1, 1, 1
+
+local function shape_color(color, fn)
+  if color == nil or color == true then
+    shape_tex, shape_r, shape_g, shape_b, shape_a = 0, 1, 1, 1, 1
+  elseif type(color) == "number" then
+    shape_tex = color
+  elseif type(color) == "table" then
+    shape_tex = 0
+    shape_r = color.r or color[1] or 1
+    shape_g = color.g or color[2] or 1
+    shape_b = color.b or color[3] or 1
+    shape_a = color.a or color[4] or 1
+  else
+    error(fn .. ": color must be a handle from graphic.color or a table {r, g, b, a}", 3)
+  end
+end
+
+local function vector(v, fn, name)
+  if type(v) ~= "table" then
+    error(fn .. ": " .. name .. " must be a Vector2 {x = ..., y = ...}", 3)
+  end
+  return v.x or v[1] or 0, v.y or v[2] or 0
+end
+
+local function emit_shape(z, fixed, ax, ay, bx, by, cx, cy, dx, dy)
+  js_shape(shape_tex, shape_r, shape_g, shape_b, shape_a, z or 0, fixed == true, ax, ay, bx, by, cx, cy, dx, dy)
+end
+
+local function emit_line(ax, ay, bx, by, thickness, z, fixed)
+  local dx, dy = bx - ax, by - ay
+  local length = sqrt(dx * dx + dy * dy)
+  if length == 0 then
+    return
+  end
+  local half = (thickness or 1) * 0.5 / length
+  local nx, ny = -dy * half, dx * half
+  emit_shape(z, fixed, ax + nx, ay + ny, ax - nx, ay - ny, bx - nx, by - ny, bx + nx, by + ny)
+end
+
+graphic.pixel = function(points, color, z, size, fixed)
+  if type(points) ~= "table" then
+    error("pixel: points must be a Vector2 or a list of Vector2", 2)
+  end
+  shape_color(color, "pixel")
+  size = size or 1
+  if points.x ~= nil or type(points[1]) == "number" then
+    local x, y = vector(points, "pixel", "position")
+    emit_shape(z, fixed, x, y, x, y + size, x + size, y + size, x + size, y)
+    return
+  end
+  for i = 1, #points do
+    local x, y = vector(points[i], "pixel", "position")
+    emit_shape(z, fixed, x, y, x, y + size, x + size, y + size, x + size, y)
+  end
+end
+
+graphic.line = function(from, to, color, thickness, z, fixed)
+  local ax, ay = vector(from, "line", "from")
+  local bx, by = vector(to, "line", "to")
+  shape_color(color, "line")
+  emit_line(ax, ay, bx, by, thickness, z, fixed)
+end
+
+graphic.triangle = function(a, b, c, fill, z, fixed, outline, thickness)
+  local ax, ay = vector(a, "triangle", "a")
+  local bx, by = vector(b, "triangle", "b")
+  local cx, cy = vector(c, "triangle", "c")
+  if fill ~= false then
+    shape_color(fill, "triangle")
+    emit_shape(z, fixed, ax, ay, bx, by, cx, cy, cx, cy)
+  end
+  if outline ~= nil and outline ~= false then
+    shape_color(outline, "triangle")
+    emit_line(ax, ay, bx, by, thickness, z, fixed)
+    emit_line(bx, by, cx, cy, thickness, z, fixed)
+    emit_line(cx, cy, ax, ay, thickness, z, fixed)
+  end
+end
+
 local ALIGN = { left = 0, center = 1, right = 2 }
 local js_text = js.text
 graphic.text = function(str, x, y, size, z, r, g, b, a, fixed, font, align, max_width,
@@ -585,7 +667,16 @@ end
 
 table.insert(package.searchers, 2, function(name)
   local base = name:gsub("%.", "/")
-  for _, path in ipairs({ base .. ".lua", base .. "/init.lua" }) do
+  local addon, rest = base:match("^([^/]+)/?(.*)$")
+  local candidates = { base .. ".lua", base .. "/init.lua" }
+  if rest == "" then
+    candidates[3] = "addon://" .. addon .. "/init.lua"
+    candidates[4] = "addon://" .. addon .. "/" .. addon .. ".lua"
+  else
+    candidates[3] = "addon://" .. addon .. "/" .. rest .. ".lua"
+    candidates[4] = "addon://" .. addon .. "/" .. rest .. "/init.lua"
+  end
+  for _, path in ipairs(candidates) do
     local source = js.read(path)
     if source then
       local chunk, err = load(source, "@" .. path)

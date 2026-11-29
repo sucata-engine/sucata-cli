@@ -168,6 +168,7 @@ class Game {
       font: (path) => r.font(path),
       preload: (path) => r.preload(path),
       rect: (...args) => r.rect(...args),
+      shape: (...args) => r.shape(...args),
       text: (...args) => r.text(...args),
       background: (rr, gg, bb, aa) => r.setBackground(rr, gg, bb, aa),
       begin_draw: (x, y, zoom, rotation) => r.setCamera(x, y, zoom, rotation),

@@ -16,7 +16,7 @@ import "vendor:compress/lz4"
 import lua "../luajit"
 
 LUA_REQUIRE_REGEX :: `require\s*\(\s*["']([^"']+)["']\s*\)`
-FILES_REGEX :: `["']((?:src)://[^"']+)["']`
+FILES_REGEX :: `["']((?:src|addon)://[^"']+)["']`
 
 generate_assets :: proc(
 	src_path: string,
@@ -114,10 +114,16 @@ generate_assets :: proc(
 			continue
 		}
 
-		rel_path, rel_err := filepath.rel(src_path, file)
-		if rel_err != nil {
-			delete(rel_path)
-			rel_path = strings.clone(file)
+		rel_path: string
+		if addon_path, is_addon := filesystem.addon_archive_path(file); is_addon {
+			rel_path = addon_path
+		} else {
+			rel_err: filepath.Relative_Error
+			rel_path, rel_err = filepath.rel(src_path, file)
+			if rel_err != nil {
+				delete(rel_path)
+				rel_path = strings.clone(file)
+			}
 		}
 		if main_file == file {
 			delete(rel_path)
@@ -296,7 +302,27 @@ lua_path_to_dir_path :: proc(req: string) -> string {
 	}
 	delete(init_lua)
 
-	return fmt.aprintf("%s/%s.lua", base_dir, path)
+	file_lua := fmt.aprintf("%s/%s.lua", base_dir, path)
+	if os.exists(file_lua) {
+		return file_lua
+	}
+
+	addon, _, rest := strings.partition(path, "/")
+	if dir, ok := filesystem.location.addons[addon]; ok {
+		candidates := [3]string {
+			rest != "" ? fmt.tprintf("%s/%s.lua", dir, rest) : "",
+			rest != "" ? fmt.tprintf("%s/%s/init.lua", dir, rest) : fmt.tprintf("%s/init.lua", dir),
+			rest == "" ? fmt.tprintf("%s/%s.lua", dir, addon) : "",
+		}
+		for candidate in candidates {
+			if candidate != "" && os.exists(candidate) {
+				delete(file_lua)
+				return strings.clone(candidate)
+			}
+		}
+	}
+
+	return file_lua
 }
 
 contains_file :: proc(path: string, files: ^[dynamic]string) -> bool {

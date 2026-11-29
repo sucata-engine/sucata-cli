@@ -10,6 +10,10 @@ Written in [Odin](https://odin-lang.org/).
 |---|---|
 | `sucata run <main.lua>` | Run a game through the `sucata-player` runtime in dev mode. |
 | `sucata build <main.lua>` | Package a game into a native, OS-specific distributable. |
+| `sucata add <source>` | Add an addon (registry name, `github:user/repo`, git URL or `file:path`) to `manifest.lua` and install it. |
+| `sucata remove <name>` | Remove an addon. |
+| `sucata install` / `sucata upgrade [name...]` | Install the locked addons / update them within their ranges. |
+| `sucata addons` / `sucata search [term]` | List the project addons / search the registry. |
 | `sucata shader build\|create <file.glsl>` | Compile or scaffold a custom shader. |
 | `sucata update` | Self-update the CLI. |
 | `sucata version` | Print CLI/engine version. |

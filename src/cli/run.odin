@@ -1,5 +1,6 @@
 package cli
 
+import "../addons"
 import build "../build"
 import "../common"
 import "../filesystem"
@@ -31,6 +32,13 @@ RUN_COMMAND :: Command {
 		filesystem.init_run_paths(file_path)
 		defer filesystem.uninit_paths()
 
+		addon_dirs, addons_ok := addons.resolve_for_project(filesystem.location.src)
+		if !addons_ok {
+			common.print_warning("Some addons could not be installed, require calls to them will fail")
+		}
+		filesystem.set_addons(addon_dirs)
+		defer filesystem.clear_addons()
+
 		if !build.build_project_shaders(filesystem.location.file) {
 			common.print_warning("Some shaders failed to build, the game may not render them")
 		}
@@ -50,6 +58,7 @@ RUN_COMMAND :: Command {
 			command = {sucata_path, file_path},
 			stdout  = os.stdout,
 			stderr  = os.stderr,
+			env     = player_env(addon_dirs),
 		}
 		process, start_err := os.process_start(process_desc)
 		if start_err != nil {
@@ -69,6 +78,31 @@ RUN_COMMAND :: Command {
 			rebuild_changed_shaders(shaders[:])
 		}
 	},
+}
+
+@(private = "file")
+player_env :: proc(addon_dirs: map[string]string) -> []string {
+	env, _ := os.environ(context.temp_allocator)
+	result := make([dynamic]string, context.temp_allocator)
+	for entry in env {
+		if !strings.has_prefix(entry, "SUCATA_ADDONS=") {
+			append(&result, entry)
+		}
+	}
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, "SUCATA_ADDONS=")
+	first := true
+	for name, dir in addon_dirs {
+		if !first {
+			strings.write_byte(&b, '\n')
+		}
+		first = false
+		strings.write_string(&b, name)
+		strings.write_byte(&b, '=')
+		strings.write_string(&b, dir)
+	}
+	append(&result, strings.to_string(b))
+	return result[:]
 }
 
 @(private = "file")

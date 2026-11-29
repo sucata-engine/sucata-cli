@@ -144,6 +144,21 @@ export class Renderer {
     });
   }
 
+  shape(tex, r, g, b, a, z, fixed, ax, ay, bx, by, cx, cy, dx, dy) {
+    let color;
+    if (tex) {
+      const sprite = this.sprites[tex];
+      const c = sprite ? sprite.color : [1, 1, 1, 1];
+      color = rgba(c[0], c[1], c[2], c[3]);
+    } else {
+      color = rgba(r ?? 1, g ?? 1, b ?? 1, a ?? 1);
+    }
+    this.commands.push({
+      kind: 2, z: z || 0, seq: this.seq++, color, fixed: !!fixed,
+      points: [ax, ay, bx, by, cx, cy, dx, dy],
+    });
+  }
+
   text(str, x, y, size, z, r, g, b, a, fixed, font, align, maxWidth, rotation, scaleX, scaleY, originX, originY) {
     this.commands.push({
       kind: 1, z: z || 0, seq: this.seq++, str, x, y, size: size || 16,
@@ -186,6 +201,7 @@ export class Renderer {
         if (cam.rotation) ctx.rotate(cam.rotation);
       }
       if (cmd.kind === 0) this.drawRect(ctx, cmd);
+      else if (cmd.kind === 2) this.drawShape(ctx, cmd);
       else this.drawText(ctx, cmd);
     }
     ctx.restore();
@@ -198,6 +214,18 @@ export class Renderer {
     if (cmd.rotation) ctx.rotate(cmd.rotation);
     ctx.scale(cmd.scaleX, cmd.scaleY);
     ctx.translate(-cmd.originX * w, -cmd.originY * h);
+  }
+
+  drawShape(ctx, cmd) {
+    const p = cmd.points;
+    ctx.fillStyle = cmd.color;
+    ctx.beginPath();
+    ctx.moveTo(p[0], p[1]);
+    ctx.lineTo(p[2], p[3]);
+    ctx.lineTo(p[4], p[5]);
+    ctx.lineTo(p[6], p[7]);
+    ctx.closePath();
+    ctx.fill();
   }
 
   drawRect(ctx, cmd) {

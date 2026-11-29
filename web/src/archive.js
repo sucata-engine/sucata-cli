@@ -96,5 +96,5 @@ export class Archive {
 }
 
 export function normalize(path) {
-  return String(path).replace(/^(src|build):\/\//, "").replace(/^\/+/, "");
+  return String(path).replace(/^addon:\/\//, "@addons/").replace(/^(src|build):\/\//, "").replace(/^\/+/, "");
 }

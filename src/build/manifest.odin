@@ -28,11 +28,18 @@ Texture_Settings :: struct {
 	filter:   Texture_Filter,
 }
 
+Addon_Ref :: struct {
+	name: string,
+	spec: string,
+}
+
 Manifest :: struct {
 	found:    bool,
 	name:     string,
 	icon:     string,
+	version:  string,
 	textures: [dynamic]Texture_Rule,
+	addons:   [dynamic]Addon_Ref,
 }
 
 load_manifest :: proc(src_path: string) -> (manifest: Manifest) {
@@ -73,6 +80,13 @@ load_manifest :: proc(src_path: string) -> (manifest: Manifest) {
 	manifest.found = true
 	manifest.name = table_string(L, -1, "name")
 	manifest.icon = table_string(L, -1, "icon")
+	manifest.version = table_string(L, -1, "version")
+
+	lua.getfield(L, -1, "addons")
+	if lua.istable(L, -1) {
+		read_addons(L, &manifest)
+	}
+	lua.pop(L, 1)
 
 	lua.getfield(L, -1, "assets")
 	if lua.istable(L, -1) {
@@ -94,6 +108,12 @@ destroy_manifest :: proc(manifest: ^Manifest) {
 		delete(rule.pattern)
 	}
 	delete(manifest.textures)
+	delete(manifest.version)
+	for addon in manifest.addons {
+		delete(addon.name)
+		delete(addon.spec)
+	}
+	delete(manifest.addons)
 	manifest^ = {}
 }
 
@@ -105,6 +125,31 @@ table_string :: proc(L: ^lua.State, idx: c.int, key: cstring) -> string {
 		return ""
 	}
 	return strings.clone(string(lua.tostring(L, -1)))
+}
+
+@(private = "file")
+read_addons :: proc(L: ^lua.State, manifest: ^Manifest) {
+	lua.pushnil(L)
+	for lua.next(L, -2) != 0 {
+		defer lua.pop(L, 1)
+
+		if lua.type(L, -2) != .STRING || lua.type(L, -1) != .STRING {
+			common.print_warning("manifest.lua: addons entries must be name = \"source\"")
+			continue
+		}
+
+		append(
+			&manifest.addons,
+			Addon_Ref {
+				name = strings.clone(string(lua.tostring(L, -2))),
+				spec = strings.clone(string(lua.tostring(L, -1))),
+			},
+		)
+	}
+
+	slice.sort_by(manifest.addons[:], proc(a, b: Addon_Ref) -> bool {
+		return a.name < b.name
+	})
 }
 
 @(private = "file")

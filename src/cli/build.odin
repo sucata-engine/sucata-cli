@@ -1,5 +1,6 @@
 package cli
 
+import "../addons"
 import build "../build"
 import "../common"
 import "../filesystem"
@@ -44,6 +45,17 @@ BUILD_COMMAND :: Command {
 
 		manifest := build.load_manifest(filesystem.location.src)
 		defer build.destroy_manifest(&manifest)
+
+		addon_dirs, addons_ok := addons.resolve_for_project(filesystem.location.src)
+		if !addons_ok {
+			common.print_error("Build failed: some addons could not be installed")
+			return
+		}
+		filesystem.set_addons(addon_dirs)
+		defer filesystem.clear_addons()
+		if len(addon_dirs) > 0 {
+			common.print_info("Using %d addon(s)", len(addon_dirs))
+		}
 
 		if manifest.found {
 			common.print_info("Using %s", build.MANIFEST_FILE)
