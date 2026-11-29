@@ -1,0 +1,16 @@
+{
+  "name": "sucata-js",
+  "private": true,
+  "version": "2.1.0",
+  "description": "SucataJS: the web runtime used by sucata build --target web",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "wasmoon": "1.16.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

@@ -25,6 +25,7 @@ generate_assets :: proc(
 	optimize: bool,
 	manifest: ^Manifest,
 	report: ^Build_Report,
+	web: bool = false,
 ) -> string {
 	files := make([dynamic]string)
 	defer {
@@ -85,6 +86,10 @@ generate_assets :: proc(
 		source_file := file
 		shader_rel_path := ""
 		shader_schd_file := ""
+		if web && strings.has_suffix(file, ".glsl") {
+			common.print_warning("  [web] %s skipped: custom shaders are not supported on the web yet", file)
+			continue
+		}
 		if strings.has_suffix(file, ".glsl") {
 			rel, schd, built := build_project_shader(src_path, file)
 			if !built {
@@ -139,7 +144,9 @@ generate_assets :: proc(
 		defer delete(owned)
 		defer delete(owned_image)
 
-		if strings.has_suffix(file, ".lua") {
+		if web && strings.has_suffix(file, ".lua") {
+			report.web_warnings += scan_web_compat(rel_path, string(data))
+		} else if strings.has_suffix(file, ".lua") {
 			bc, compiled := compile_lua_to_bytecode(L, data, rel_path)
 			if compiled {
 				owned = bc

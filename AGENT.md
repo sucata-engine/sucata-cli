@@ -9,7 +9,7 @@ Written entirely in [Odin](https://odin-lang.org/).
 Responsibilities:
 - `sucata init [folder]` — scaffold a project (`manifest.lua`, `main.lua`, `.gitignore`), never overwriting files.
 - `sucata run <file>` — launch a game (a Lua entry file) through the `sucata-player` binary during development. It compiles referenced `.glsl` first, then waits on the player with a 300 ms timeout and recompiles any `.glsl` whose mtime changed, so the player hot-reloads the new `.schd`.
-- `sucata build <file>` — package a game's Lua/assets into a distributable, OS-specific executable by cloning `sucata-player` and embedding the assets.
+- `sucata build <file> [--target web]` — package a game's Lua/assets into a distributable, OS-specific executable by cloning `sucata-player` and embedding the assets.
 - `sucata shader build|create` — compile custom `.glsl` shaders (via bundled `sokol-shdc`) into the engine's `.schd` shader format, or scaffold new shader templates.
 - `sucata update` — self-update by re-running the install script.
 - `sucata version` — print CLI/engine version info.
@@ -62,6 +62,12 @@ Input is a hand-written `.glsl` file using `sokol-shdc`'s `@vs`/`@fs`/`@program`
 ```
 
 The header is a JSON array of `Asset_Entry` (`path`, `offset` into the payload, `size` stored, `raw_size`, `compressed`, and `width`/`height` = original image size, 0 for non-images). Each entry is LZ4-compressed independently, or stored raw when compression saves less than ~5%. Archives without the `SCTA` magic are version 1 (u64 header size + JSON + one LZ4 block for everything); the player still reads them.
+
+## Web target (`sucata build --target web`, `web/`)
+
+`web/` is **SucataJS**, the browser runtime, bundled into the CLI binary with `#load` (`src/build/web.odin` embeds `web/dist/sucata.js`, `sucata.wasm` and `index.html`). It runs Lua 5.4 through [wasmoon](https://github.com/ceifa/wasmoon) (WebAssembly), draws with Canvas 2D (`web/src/renderer.js`), plays sound with Web Audio (`audio.js`), reads `assets.scta` v2 with its own LZ4 decoder (`archive.js`) and keeps `data://` in `localStorage` (`main.js`). The Lua side is `web/src/lua/prelude_head.lua` (the `sucata.*` API on top of JS functions, stubs that warn once per unsupported feature with the caller's file:line, input/gamepad/hover state) + **the addon-system tail of `sucata-player/src/lua/runtime/prelude.lua`, copied from `local PHASES = ` to the end** + `prelude_foot.lua` (manifest window settings, `__sucata_start`, `__sucata_frame`); `compat.lua` polyfills LuaJIT-only functions on Lua 5.4. `scene/events/time/math/input/gamepad.lua` are copied verbatim from `sucata-player`. Rebuild the bundle with `cd web && npm install && npm run build` whenever those player Lua files or `web/src` change (needs `sucata-player` as a sibling folder, or `SUCATA_PLAYER_RUNTIME`), then rebuild the CLI. `web/dist` is committed so building the CLI never needs Node.
+
+With `--target web`, `generate_assets(..., web = true)` keeps Lua as source (no bytecode), skips `.glsl` and runs `scan_web_compat` on every script, printing `[web] file:line` for FFI, `jit.`, `sucata.ui`, `sucata.system`, shaders/post-processing, `open_dialog` and `setfenv/getfenv`. Output goes to `build/web/` (no `clone_engine`).
 
 ## Build/engine assembly
 

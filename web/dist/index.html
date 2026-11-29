@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{TITLE}}</title>
+  <link rel="icon" href="data:,">
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    canvas { display: block; touch-action: none; outline: none; }
+    #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+      color: #eee; font: 600 20px/1.4 system-ui, sans-serif; background: rgba(0, 0, 0, 0.85); text-align: center; padding: 24px; }
+    #overlay.ready { cursor: pointer; }
+    #overlay[hidden], #errors[hidden] { display: none; }
+    #errors { position: fixed; left: 8px; right: 8px; bottom: 8px; color: #ffb4a8; background: rgba(40, 0, 0, 0.85);
+      font: 12px/1.4 ui-monospace, monospace; padding: 8px; white-space: pre-wrap; max-height: 40vh; overflow: auto; }
+  </style>
+</head>
+<body>
+  <canvas id="game" tabindex="0"></canvas>
+  <div id="overlay">Loading {{TITLE}}...</div>
+  <div id="errors" hidden></div>
+  <script src="sucata.js"></script>
+  <script>
+    Sucata.boot({
+      canvas: document.getElementById("game"),
+      overlay: document.getElementById("overlay"),
+      errors: document.getElementById("errors"),
+      assets: "assets.scta",
+      wasm: "sucata.wasm",
+      name: "{{NAME}}",
+    });
+  </script>
+</body>
+</html>

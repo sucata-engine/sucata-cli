@@ -13,6 +13,7 @@ Build_Report :: struct {
 	stored_raw:      int,
 	stored_lz4:      int,
 	manifest_loaded: bool,
+	web_warnings:    int,
 }
 
 destroy_build_report :: proc(report: ^Build_Report) {

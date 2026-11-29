@@ -23,3 +23,6 @@ dev.cmd
 dev.sh
 release/*
 src/luajit/lib/
+
+web/node_modules/
+!web/src/lua/*.lua

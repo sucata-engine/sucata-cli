@@ -28,6 +28,16 @@ No shared Odin libs are needed. `sucata update` downloads with libcurl through `
 2. Build LuaJIT, you can use `./scripts/install-shared/unix.sh` or `./scripts/install-shared/win.ps1` (it also builds LuaJIT via `scripts/install-luajit`; on Windows run it from a "x64 Native Tools Command Prompt for VS")
 3. Now you can edit!
 
+## Web runtime
+
+`web/` holds SucataJS, the runtime used by `sucata build --target web`. Its bundle in `web/dist/` is committed and embedded into the CLI at compile time. Rebuild it after changing `web/src` or the Lua runtime in `sucata-player` (it must sit next to this repo):
+
+```bash
+cd web
+npm install
+npm run build
+```
+
 ## Build project
 
 Just use the script for build a debug version: 
