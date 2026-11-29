@@ -26,6 +26,7 @@ generate_assets :: proc(
 	manifest: ^Manifest,
 	report: ^Build_Report,
 	web: bool = false,
+	target: Target = .Linux,
 ) -> string {
 	files := make([dynamic]string)
 	defer {
@@ -91,7 +92,7 @@ generate_assets :: proc(
 			continue
 		}
 		if strings.has_suffix(file, ".glsl") {
-			rel, schd, built := build_project_shader(src_path, file)
+			rel, schd, built := build_project_shader_for(src_path, file, target)
 			if !built {
 				delete(rel)
 				delete(schd)

@@ -16,84 +16,85 @@ DEFAULT_ICON_WINDOWS :: #load("../../assets/icons/sucata.ico")
 DEFAULT_ICON_LINUX :: #load("../../assets/icons/sucata.png")
 DEFAULT_ICON_MAC :: #load("../../assets/icons/sucata.icns")
 
-clone_engine :: proc(output_dir: string, assets_hash: string, icon_path: string = "") {
-	player_path := filesystem.get_sucata_player_path()
+clone_engine :: proc(
+	output_dir: string,
+	assets_hash: string,
+	icon_path: string,
+	target: Target,
+	runtime_dir: string,
+) -> bool {
+	player_path, _ := filepath.join({runtime_dir, runtime_player_name(target)}, context.allocator)
 	defer delete(player_path)
 	common.print_info("Cloning engine from: %s", player_path)
 
-	engine_data, _ := os.read_entire_file_from_path(player_path, context.allocator)
+	engine_data, read_err := os.read_entire_file_from_path(player_path, context.allocator)
+	if read_err != nil {
+		common.print_error("Could not read the engine at %s: %v", player_path, read_err)
+		return false
+	}
 	defer delete(engine_data)
 
 	engine_name := filesystem.location.name
-	if filesystem.location.system == "windows" {
+	if target == .Windows {
 		engine_name = fmt.tprintf("{0}.exe", engine_name)
 	}
 	output_path, _ := filepath.join({output_dir, engine_name}, context.allocator)
 	defer delete(output_path)
 
-	if filesystem.location.system == "darwin" {
+	if target == .Macos {
 		create_macos_app_bundle(output_dir, engine_name, engine_data, assets_hash, icon_path)
-		return
+		return true
 	}
 
 	output_handle, open_err := os.open(output_path, os.O_WRONLY | os.O_CREATE | os.O_TRUNC)
-	defer os.close(output_handle)
-
+	if open_err != nil {
+		common.print_error("Could not write %s: %v", output_path, open_err)
+		return false
+	}
 	os.write(output_handle, engine_data)
 	write_build_header(output_handle, assets_hash)
+	os.close(output_handle)
 
-	if filesystem.location.system == "windows" {
+	#partial switch target {
+	case .Windows:
 		remove_console_window(output_path)
-		clone_lua_dll(output_dir)
-		clone_sdl_dll(output_dir)
+		for name in runtime_files(target)[1:] {
+			if !copy_runtime_file(runtime_dir, output_dir, name) {
+				return false
+			}
+		}
 		if icon_path != "" {
 			embed_windows_icon(output_path, icon_path)
 		} else {
 			embed_windows_default_icon(output_path)
 		}
-	} else if filesystem.location.system == "linux" {
+	case .Linux:
 		if icon_path != "" {
 			embed_linux_icon(output_path, icon_path)
 		} else {
 			embed_linux_default_icon(output_path)
 		}
 	}
+
+	return true
 }
 
-clone_lua_dll :: proc(output_dir: string) {
-	source_path := filesystem.get_sucata_folder()
-	defer delete(source_path)
-	lua_dll_path, _ := filepath.join({source_path, LUA_DLL_FILE_NAME}, context.allocator)
-	defer delete(lua_dll_path)
+@(private = "file")
+copy_runtime_file :: proc(runtime_dir: string, output_dir: string, name: string) -> bool {
+	source_path, _ := filepath.join({runtime_dir, name}, context.temp_allocator)
+	data, read_err := os.read_entire_file_from_path(source_path, context.allocator)
+	if read_err != nil {
+		common.print_error("Could not read %s: %v", source_path, read_err)
+		return false
+	}
+	defer delete(data)
 
-	lua_dll_data, _ := os.read_entire_file_from_path(lua_dll_path, context.allocator)
-	defer delete(lua_dll_data)
-
-	output_path, _ := filepath.join({output_dir, LUA_DLL_FILE_NAME}, context.allocator)
-	defer delete(output_path)
-
-	output_handle, open_err := os.open(output_path, os.O_WRONLY | os.O_CREATE | os.O_TRUNC)
-	defer os.close(output_handle)
-
-	os.write(output_handle, lua_dll_data)
-}
-
-clone_sdl_dll :: proc(output_dir: string) {
-	source_path := filesystem.get_sucata_folder()
-	defer delete(source_path)
-	sdl_dll_path, _ := filepath.join({source_path, SDL_DLL_FILE_NAME}, context.allocator)
-	defer delete(sdl_dll_path)
-
-	sdl_dll_data, _ := os.read_entire_file_from_path(sdl_dll_path, context.allocator)
-	defer delete(sdl_dll_data)
-
-	output_path, _ := filepath.join({output_dir, SDL_DLL_FILE_NAME}, context.allocator)
-	defer delete(output_path)
-
-	output_handle, open_err := os.open(output_path, os.O_WRONLY | os.O_CREATE | os.O_TRUNC)
-	defer os.close(output_handle)
-
-	os.write(output_handle, sdl_dll_data)
+	output_path, _ := filepath.join({output_dir, name}, context.temp_allocator)
+	if err := os.write_entire_file(output_path, data); err != nil {
+		common.print_error("Could not write %s: %v", output_path, err)
+		return false
+	}
+	return true
 }
 
 write_build_header :: proc(output_handle: $H, assets_hash: string) {

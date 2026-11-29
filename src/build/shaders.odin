@@ -27,7 +27,7 @@ shader_build_relative_path :: proc(src_path: string, glsl_file: string) -> strin
 	return fmt.aprintf("%s/%s.schd", SHADER_BUILD_DIR, strings.trim_suffix(normalized, ".glsl"))
 }
 
-shader_is_up_to_date :: proc(glsl_file: string, schd_file: string) -> bool {
+shader_is_up_to_date :: proc(glsl_file: string, schd_file: string, lang: string = "") -> bool {
 	if !os.exists(schd_file) {
 		return false
 	}
@@ -44,7 +44,7 @@ shader_is_up_to_date :: proc(glsl_file: string, schd_file: string) -> bool {
 	}
 	defer delete(schd_data)
 
-	lang_marker := fmt.tprintf("\"%s\"", shaderbuilder.current_os_shader_lang())
+	lang_marker := fmt.tprintf("\"%s\"", lang != "" ? lang : shaderbuilder.current_os_shader_lang())
 	return strings.contains(string(schd_data), lang_marker)
 }
 
@@ -98,4 +98,35 @@ build_project_shaders :: proc(main_file: string) -> bool {
 	}
 
 	return all_ok
+}
+
+build_project_shader_for :: proc(src_path: string, glsl_file: string, target: Target) -> (string, string, bool) {
+	if target == host_target() {
+		return build_project_shader(src_path, glsl_file)
+	}
+
+	target_name := TARGET_NAMES[target]
+	lang := shaderbuilder.target_shader_lang(target_name)
+	rel_path := shader_build_relative_path(src_path, glsl_file)
+	target_rel := fmt.tprintf("%s-%s%s", SHADER_BUILD_DIR, target_name, strings.trim_prefix(rel_path, SHADER_BUILD_DIR))
+	schd_file, _ := filepath.join({src_path, target_rel}, context.allocator)
+
+	if shader_is_up_to_date(glsl_file, schd_file, lang) {
+		return rel_path, schd_file, true
+	}
+
+	if !os.exists(glsl_file) {
+		common.print_error("Shader file %s was not found!", glsl_file)
+		return rel_path, schd_file, false
+	}
+
+	os.make_directory_all(filepath.dir(schd_file))
+
+	common.print_info("  [shader] %s -> %s (%s)", glsl_file, target_rel, lang)
+	ok := shaderbuilder.build_shader_to(glsl_file, schd_file, shaderbuilder.target_build_langs(target_name), lang)
+	if !ok {
+		common.print_error("Failed to build shader for %s: %s", target_name, glsl_file)
+	}
+
+	return rel_path, schd_file, ok
 }

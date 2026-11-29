@@ -16,6 +16,26 @@ current_os_shader_lang :: proc() -> string {
 	}
 }
 
+target_shader_lang :: proc(target_os: string) -> string {
+	switch target_os {
+	case "windows":
+		return "hlsl5"
+	case "macos":
+		return "metal_macos"
+	}
+	return "glsl430"
+}
+
+target_build_langs :: proc(target_os: string) -> string {
+	switch target_os {
+	case "windows":
+		return "glsl430:hlsl5"
+	case "macos":
+		return "glsl430:metal_macos"
+	}
+	return "glsl430"
+}
+
 current_os_build_langs :: proc() -> string {
 	when ODIN_OS == .Windows {
 		return "glsl430:hlsl5"
