@@ -6,6 +6,15 @@ import "../filesystem"
 import "core:fmt"
 import "core:os"
 import "core:path/filepath"
+import "core:strings"
+import "core:time"
+
+SHADER_WATCH_INTERVAL :: 300 * time.Millisecond
+
+Watched_Shader :: struct {
+	path:  string,
+	mtime: i64,
+}
 
 RUN_COMMAND :: Command {
 	command = "run",
@@ -14,16 +23,25 @@ RUN_COMMAND :: Command {
 	error_msg = "Error: 'run' command requires a <file> argument.",
 	handler = proc(args: []string) {
 		file_path_args := args[0]
-		current_directory, err := os.get_working_directory(context.allocator)
+		current_directory, _ := os.get_working_directory(context.allocator)
 		defer delete(current_directory)
-		file_path, err2 := filepath.join({current_directory, file_path_args}, context.allocator)
+		file_path, _ := filepath.join({current_directory, file_path_args}, context.allocator)
 		defer delete(file_path)
 
 		filesystem.init_run_paths(file_path)
+		defer filesystem.uninit_paths()
+
 		if !build.build_project_shaders(filesystem.location.file) {
 			common.print_warning("Some shaders failed to build, the game may not render them")
 		}
-		filesystem.uninit_paths()
+
+		shaders := collect_shaders()
+		defer {
+			for shader in shaders {
+				delete(shader.path)
+			}
+			delete(shaders)
+		}
 
 		sucata_path := filesystem.get_sucata_player_path()
 		defer delete(sucata_path)
@@ -33,11 +51,71 @@ RUN_COMMAND :: Command {
 			stdout  = os.stdout,
 			stderr  = os.stderr,
 		}
-		process, _ := os.process_start(process_desc)
-		state, _ := os.process_wait(process)
+		process, start_err := os.process_start(process_desc)
+		if start_err != nil {
+			common.print_error("Failed to start %s: %v", sucata_path, start_err)
+			return
+		}
 
-		if state.exited {
-			fmt.printfln("Process exited with code: %d", state.exit_code)
+		for {
+			state, wait_err := os.process_wait(process, SHADER_WATCH_INTERVAL)
+			if wait_err == nil && state.exited {
+				fmt.printfln("Process exited with code: %d", state.exit_code)
+				break
+			}
+			if wait_err != nil && wait_err != .Timeout {
+				break
+			}
+			rebuild_changed_shaders(shaders[:])
 		}
 	},
+}
+
+@(private = "file")
+shader_mtime :: proc(path: string) -> i64 {
+	mtime, err := os.modification_time_by_path(path)
+	if err != nil {
+		return 0
+	}
+	return time.time_to_unix_nano(mtime)
+}
+
+@(private = "file")
+collect_shaders :: proc() -> [dynamic]Watched_Shader {
+	files := make([dynamic]string)
+	defer {
+		for file in files {
+			if file != filesystem.location.file {
+				delete(file)
+			}
+		}
+		delete(files)
+	}
+	build.collect_paths(filesystem.location.file, &files)
+
+	shaders := make([dynamic]Watched_Shader)
+	for file in files {
+		if strings.has_suffix(file, ".glsl") {
+			append(&shaders, Watched_Shader{path = strings.clone(file), mtime = shader_mtime(file)})
+		}
+	}
+	return shaders
+}
+
+@(private = "file")
+rebuild_changed_shaders :: proc(shaders: []Watched_Shader) {
+	for &shader in shaders {
+		mtime := shader_mtime(shader.path)
+		if mtime == 0 || mtime == shader.mtime {
+			continue
+		}
+		shader.mtime = mtime
+
+		rel_path, schd_file, ok := build.build_project_shader(filesystem.location.src, shader.path)
+		delete(rel_path)
+		delete(schd_file)
+		if !ok {
+			common.print_warning("Shader %s failed to build, the game keeps the previous version", shader.path)
+		}
+	}
 }

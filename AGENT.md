@@ -8,7 +8,7 @@ Written entirely in [Odin](https://odin-lang.org/).
 
 Responsibilities:
 - `sucata init [folder]` — scaffold a project (`manifest.lua`, `main.lua`, `.gitignore`), never overwriting files.
-- `sucata run <file>` — launch a game (a Lua entry file) through the `sucata-player` binary during development.
+- `sucata run <file>` — launch a game (a Lua entry file) through the `sucata-player` binary during development. It compiles referenced `.glsl` first, then waits on the player with a 300 ms timeout and recompiles any `.glsl` whose mtime changed, so the player hot-reloads the new `.schd`.
 - `sucata build <file>` — package a game's Lua/assets into a distributable, OS-specific executable by cloning `sucata-player` and embedding the assets.
 - `sucata shader build|create` — compile custom `.glsl` shaders (via bundled `sokol-shdc`) into the engine's `.schd` shader format, or scaffold new shader templates.
 - `sucata update` — self-update by re-running the install script.
