@@ -190,6 +190,32 @@ pick_tag :: proc(tags: []string, range: string) -> (tag: string, ok: bool) {
 	return
 }
 
+pick_tag_all :: proc(tags: []string, ranges: []string) -> (tag: string, ok: bool) {
+	best: Version
+	for candidate in tags {
+		version, parsed := parse_version(candidate)
+		if !parsed {
+			continue
+		}
+		matches := true
+		for range in ranges {
+			if !version_matches(version, range) {
+				matches = false
+				break
+			}
+		}
+		if !matches {
+			continue
+		}
+		if !ok || compare_versions(version, best) > 0 {
+			best = version
+			tag = candidate
+			ok = true
+		}
+	}
+	return
+}
+
 version_of_tag :: proc(tag: string) -> string {
 	return strings.trim_prefix(strings.trim_prefix(tag, "v"), "V")
 }

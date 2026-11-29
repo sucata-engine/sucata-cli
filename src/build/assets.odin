@@ -84,6 +84,9 @@ generate_assets :: proc(
 	defer bytes.buffer_destroy(&payload)
 
 	for file in files {
+		if is_native_file(manifest, file) {
+			continue
+		}
 		source_file := file
 		shader_rel_path := ""
 		shader_schd_file := ""

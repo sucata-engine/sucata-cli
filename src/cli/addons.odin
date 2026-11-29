@@ -30,12 +30,24 @@ ADD_COMMAND :: Command {
 			return
 		}
 
+		manifest_path, _ := filepath.join({project, build.MANIFEST_FILE}, context.temp_allocator)
+		original, read_err := os.read_entire_file_from_path(manifest_path, context.temp_allocator)
+
+		restore := proc(path: string, data: []byte) {
+			if os.write_entire_file(path, data) == nil {
+				common.print_info("manifest.lua was left as it was")
+			}
+		}
+
 		for source in sources {
 			if !add_addon(project, source, name_flag) {
+				if read_err == nil do restore(manifest_path, original)
 				return
 			}
 		}
-		install_and_lock(project, {})
+		if !install_and_lock(project, {}) && read_err == nil {
+			restore(manifest_path, original)
+		}
 	},
 }
 
@@ -204,15 +216,15 @@ add_addon :: proc(project, source, name_flag: string) -> bool {
 }
 
 @(private = "file")
-install_and_lock :: proc(project: string, options: addons.Install_Options) {
+install_and_lock :: proc(project: string, options: addons.Install_Options) -> bool {
 	before := addons.read_lock(project)
 	resolved, ok := addons.install_project(project, options)
 	if !ok {
 		common.print_error("Some addons could not be installed, sucata.lock was not changed")
-		return
+		return false
 	}
 	if !addons.write_lock(project, resolved[:]) {
-		return
+		return false
 	}
 
 	for addon in resolved {
@@ -225,6 +237,7 @@ install_and_lock :: proc(project: string, options: addons.Install_Options) {
 	if len(resolved) > 0 {
 		print_addons(resolved[:])
 	}
+	return true
 }
 
 @(private = "file")

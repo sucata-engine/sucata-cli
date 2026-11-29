@@ -139,6 +139,12 @@ BUILD_COMMAND :: Command {
 				continue
 			}
 
+			if !build.copy_native_libs(&manifest, target, output_path) {
+				common.print_error("Build for %s failed: some native libraries could not be copied", name)
+				failed += 1
+				continue
+			}
+
 			if !report_printed {
 				build.print_build_report(&report)
 				report_printed = true

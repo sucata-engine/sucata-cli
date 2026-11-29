@@ -43,8 +43,30 @@ store_root :: proc() -> string {
 	return path
 }
 
+@(private = "file")
+Requirement :: struct {
+	spec: string,
+	from: string,
+	base: string,
+}
+
+@(private = "file")
+messages: [dynamic]string
+
+@(private = "file")
+note :: proc(format: string, args: ..any) {
+	text := fmt.tprintf(format, ..args)
+	for existing in messages {
+		if existing == text {
+			return
+		}
+	}
+	append(&messages, strings.clone(text, context.temp_allocator))
+}
+
 install_project :: proc(project: string, options: Install_Options) -> (resolved: [dynamic]Resolved, ok: bool) {
 	resolved = make([dynamic]Resolved, context.temp_allocator)
+	messages = make([dynamic]string, context.temp_allocator)
 
 	manifest := build.load_manifest(project)
 	defer build.destroy_manifest(&manifest)
@@ -53,12 +75,10 @@ install_project :: proc(project: string, options: Install_Options) -> (resolved:
 		return resolved, false
 	}
 
-	lock := read_lock(project)
-
-	queue := make([dynamic]Pending, context.temp_allocator)
+	root := make([dynamic]Pending, context.temp_allocator)
 	for addon in manifest.addons {
 		append(
-			&queue,
+			&root,
 			Pending {
 				name = strings.clone(addon.name, context.temp_allocator),
 				spec = strings.clone(addon.spec, context.temp_allocator),
@@ -67,43 +87,79 @@ install_project :: proc(project: string, options: Install_Options) -> (resolved:
 		)
 	}
 
-	index := make(map[string]int, context.temp_allocator)
+	lock := read_lock(project)
+	chosen := make(map[string]Resolved, context.temp_allocator)
+	deps := make(map[string][]Pending, context.temp_allocator)
+	order: [dynamic]string
+	reqs: map[string][dynamic]Requirement
 	ok = true
 
-	for i := 0; i < len(queue); i += 1 {
-		pending := queue[i]
+	for _ in 0 ..< 16 {
+		order = make([dynamic]string, context.temp_allocator)
+		reqs = make(map[string][dynamic]Requirement, context.temp_allocator)
+		expanded := make(map[string]bool, context.temp_allocator)
 
-		if !valid_addon_name(pending.name) {
-			common.print_error("Invalid addon name \"%s\": use lowercase letters, digits, _ and -", pending.name)
-			ok = false
-			continue
-		}
-
-		if existing, seen := index[pending.name]; seen {
-			if !options.quiet && resolved[existing].source != pending.spec {
-				common.print_warning(
-					"%s asks for %s as \"%s\", using \"%s\"",
-					pending.from == "" ? "manifest.lua" : pending.from,
-					pending.name,
-					pending.spec,
-					resolved[existing].source,
-				)
+		queue := make([dynamic]Pending, context.temp_allocator)
+		append(&queue, ..root[:])
+		for i := 0; i < len(queue); i += 1 {
+			pending := queue[i]
+			if !valid_addon_name(pending.name) {
+				common.print_error("Invalid addon name \"%s\" in %s: use lowercase letters, digits, _ and -", pending.name, pending.from == "" ? "manifest.lua" : pending.from)
+				return resolved, false
 			}
-			continue
+			if pending.name not_in reqs {
+				append(&order, pending.name)
+				reqs[pending.name] = make([dynamic]Requirement, context.temp_allocator)
+			}
+			append(&reqs[pending.name], Requirement{spec = pending.spec, from = pending.from, base = pending.base})
+
+			if expanded[pending.name] {
+				continue
+			}
+			expanded[pending.name] = true
+			if current, has := chosen[pending.name]; has {
+				for dep in addon_deps(current, &deps) {
+					append(&queue, dep)
+				}
+			}
 		}
 
-		refresh := options.update && (len(options.only) == 0 || contains(options.only, pending.name))
-		locked: ^Lock_Entry
-		if entry, has := &lock.addons[pending.name]; has && !refresh && entry.source == pending.spec {
-			locked = entry
+		next := make(map[string]Resolved, context.temp_allocator)
+		changed := len(chosen) != len(order)
+		for name in order {
+			refresh := options.update && (len(options.only) == 0 || contains(options.only, name))
+			locked: ^Lock_Entry
+			if entry, has := &lock.addons[name]; has && !refresh {
+				locked = entry
+			}
+			addon, got := resolve_requirements(name, reqs[name][:], locked, options.quiet)
+			if !got {
+				ok = false
+				continue
+			}
+			if previous, had := chosen[name]; !had || previous.dir != addon.dir {
+				changed = true
+			}
+			next[name] = addon
 		}
+		chosen = next
+		if !ok || !changed {
+			break
+		}
+	}
 
-		addon, got := resolve_addon(pending.base, pending.name, pending.spec, locked, options.quiet)
-		if !got {
-			ok = false
+	for name in order {
+		addon, has := chosen[name]
+		if !has {
 			continue
 		}
-		addon.from = pending.from
+		requesters := make([dynamic]string, context.temp_allocator)
+		for req in reqs[name] {
+			if req.from != "" && !contains(requesters[:], req.from) {
+				append(&requesters, req.from)
+			}
+		}
+		addon.from = strings.join(requesters[:], ", ", context.temp_allocator)
 
 		addon_manifest := build.load_manifest(addon.dir)
 		if addon_manifest.version != "" {
@@ -113,24 +169,156 @@ install_project :: proc(project: string, options: Install_Options) -> (resolved:
 				addon.version = version_of_tag(addon.ref)
 			}
 		}
-		for dep in addon_manifest.addons {
-			append(
-				&queue,
-				Pending {
-					name = strings.clone(dep.name, context.temp_allocator),
-					spec = strings.clone(dep.spec, context.temp_allocator),
-					from = addon.name,
-					base = addon.dir,
-				},
-			)
-		}
 		build.destroy_manifest(&addon_manifest)
-
-		index[addon.name] = len(resolved)
 		append(&resolved, addon)
 	}
 
+	for message in messages {
+		common.print_warning("%s", message)
+	}
 	return resolved, ok
+}
+
+@(private = "file")
+addon_deps :: proc(addon: Resolved, cache: ^map[string][]Pending) -> []Pending {
+	if cached, has := cache[addon.dir]; has {
+		return cached
+	}
+	addon_manifest := build.load_manifest(addon.dir)
+	defer build.destroy_manifest(&addon_manifest)
+	list := make([dynamic]Pending, context.temp_allocator)
+	for dep in addon_manifest.addons {
+		append(
+			&list,
+			Pending {
+				name = strings.clone(dep.name, context.temp_allocator),
+				spec = strings.clone(dep.spec, context.temp_allocator),
+				from = strings.clone(addon.name, context.temp_allocator),
+				base = addon.dir,
+			},
+		)
+	}
+	cache[addon.dir] = list[:]
+	return list[:]
+}
+
+@(private = "file")
+same_source :: proc(a, b: Spec) -> bool {
+	if a.kind != b.kind {
+		return false
+	}
+	switch a.kind {
+	case .Registry:
+		return true
+	case .Git:
+		return normalize_url(a.url) == normalize_url(b.url)
+	case .Local:
+		return a.path == b.path
+	}
+	return false
+}
+
+@(private = "file")
+normalize_url :: proc(url: string) -> string {
+	value := strings.to_lower(strings.trim_right(url, "/"), context.temp_allocator)
+	return strings.trim_suffix(value, ".git")
+}
+
+@(private = "file")
+who :: proc(req: Requirement) -> string {
+	return req.from == "" ? "manifest.lua" : req.from
+}
+
+@(private = "file")
+resolve_requirements :: proc(name: string, reqs: []Requirement, locked: ^Lock_Entry, quiet: bool) -> (addon: Resolved, ok: bool) {
+	primary := reqs[0]
+	has_root := false
+	for req in reqs {
+		if req.from == "" {
+			primary = req
+			has_root = true
+			break
+		}
+	}
+
+	parsed, parsed_ok := parse_spec(primary.spec)
+	if !parsed_ok {
+		common.print_error("Addon %s has an empty source in %s", name, who(primary))
+		return {}, false
+	}
+
+	ranges := make([dynamic]string, context.temp_allocator)
+	append(&ranges, parsed.range)
+	combine := !has_root && parsed.kind != .Local && parsed.ref == ""
+
+	for req in reqs {
+		if req == primary {
+			continue
+		}
+		other, other_ok := parse_spec(req.spec)
+		if !other_ok {
+			continue
+		}
+		if combine && same_source(parsed, other) && other.ref == "" {
+			append(&ranges, other.range)
+		} else if !same_source(parsed, other) {
+			note("%s asks for %s from \"%s\", but \"%s\" from %s is used", who(req), name, req.spec, primary.spec, who(primary))
+		}
+	}
+
+	addon, ok = resolve_addon(primary.base, name, primary.spec, locked, quiet, ranges[:])
+	if !ok {
+		if len(ranges) > 1 {
+			wants := make([dynamic]string, context.temp_allocator)
+			for req in reqs {
+				label := req.spec
+				if other, other_ok := parse_spec(req.spec); other_ok && other.kind != .Local && other.ref == "" {
+					label = other.range
+				}
+				append(&wants, fmt.tprintf("%s wants %s", who(req), label))
+			}
+			common.print_error("No version of %s satisfies everyone: %s", name, strings.join(wants[:], ", ", context.temp_allocator))
+			suggestion := parsed.kind == .Registry ? fmt.tprintf("%s@%s", name, parsed.range) : primary.spec
+			common.print_info("Pick one yourself by adding %s to manifest.lua, for example: sucata add \"%s\"", name, suggestion)
+		}
+		return
+	}
+
+	for req in reqs {
+		if req == primary {
+			continue
+		}
+		other, other_ok := parse_spec(req.spec)
+		if !other_ok || !same_source(parsed, other) || other.ref != "" {
+			continue
+		}
+		if !ref_satisfies(addon.ref, {other.range}) {
+			note("%s wants %s %s, but %s is used (set by %s)", who(req), name, other.range, describe(addon), who(primary))
+		}
+	}
+	return addon, true
+}
+
+ref_satisfies :: proc(ref: string, ranges: []string) -> bool {
+	any_range := true
+	for range in ranges {
+		if range != "" && range != "*" && range != "latest" {
+			any_range = false
+		}
+	}
+	if any_range {
+		return true
+	}
+	version, ok := parse_version(ref)
+	if !ok {
+		return false
+	}
+	for range in ranges {
+		if !version_matches(version, range) {
+			return false
+		}
+	}
+	return true
 }
 
 addon_dirs :: proc(resolved: []Resolved) -> map[string]string {
@@ -172,11 +360,16 @@ contains :: proc(list: []string, value: string) -> bool {
 	return false
 }
 
-resolve_addon :: proc(base, name, spec: string, locked: ^Lock_Entry, quiet: bool) -> (addon: Resolved, ok: bool) {
+resolve_addon :: proc(base, name, spec: string, locked: ^Lock_Entry, quiet: bool, ranges: []string = nil) -> (addon: Resolved, ok: bool) {
 	parsed, parsed_ok := parse_spec(spec)
 	if !parsed_ok {
 		common.print_error("Addon %s has an empty source", name)
 		return {}, false
+	}
+
+	wanted := ranges
+	if len(wanted) == 0 {
+		wanted = {parsed.range}
 	}
 
 	switch parsed.kind {
@@ -194,23 +387,23 @@ resolve_addon :: proc(base, name, spec: string, locked: ^Lock_Entry, quiet: bool
 
 	case .Registry:
 		if locked != nil && locked.url != "" && locked.commit != "" {
-			return resolve_git(name, spec, locked.url, "", parsed.range, locked, quiet)
+			return resolve_git(name, spec, locked.url, "", wanted, locked, quiet)
 		}
 		entry, found := find_registry_addon(name)
 		if !found {
 			common.print_error("Addon %s is not in the registry. Use a git source, for example github:user/repo", name)
 			return {}, false
 		}
-		return resolve_git(name, spec, entry.repo, "", parsed.range, locked, quiet)
+		return resolve_git(name, spec, entry.repo, "", wanted, locked, quiet)
 
 	case .Git:
-		return resolve_git(name, spec, parsed.url, parsed.ref, parsed.range, locked, quiet)
+		return resolve_git(name, spec, parsed.url, parsed.ref, wanted, locked, quiet)
 	}
 	return {}, false
 }
 
 @(private = "file")
-resolve_git :: proc(name, spec, url, ref_in, range: string, locked: ^Lock_Entry, quiet: bool) -> (addon: Resolved, ok: bool) {
+resolve_git :: proc(name, spec, url, ref_in: string, ranges: []string, locked: ^Lock_Entry, quiet: bool) -> (addon: Resolved, ok: bool) {
 	addon = Resolved {
 		name   = name,
 		kind   = .Git,
@@ -222,7 +415,15 @@ resolve_git :: proc(name, spec, url, ref_in, range: string, locked: ^Lock_Entry,
 		slug = name
 	}
 
-	if locked != nil && locked.commit != "" && locked.url == url {
+	locked_ok := locked != nil && locked.commit != "" && normalize_url(locked.url) == normalize_url(url)
+	if locked_ok {
+		if ref_in != "" {
+			locked_ok = locked.ref == ref_in || strings.has_prefix(locked.commit, ref_in)
+		} else {
+			locked_ok = ref_satisfies(locked.ref, ranges)
+		}
+	}
+	if locked_ok {
 		addon.ref = locked.ref
 		addon.commit = locked.commit
 		addon.dir = store_dir(slug, locked.ref != "" ? locked.ref : short_commit(locked.commit))
@@ -236,7 +437,7 @@ resolve_git :: proc(name, spec, url, ref_in, range: string, locked: ^Lock_Entry,
 	ref := ref_in
 	commit := ""
 	if ref == "" {
-		tags, listed := ls_remote_tags(url)
+		tags, listed := cached_tags(url)
 		if !listed {
 			common.print_error("Could not reach %s: %s", url, last_error)
 			return {}, false
@@ -245,10 +446,12 @@ resolve_git :: proc(name, spec, url, ref_in, range: string, locked: ^Lock_Entry,
 		for tag in tags {
 			append(&names, tag.name)
 		}
-		if tag, found := pick_tag(names[:], range); found {
+		if tag, found := pick_tag_all(names[:], ranges); found {
 			ref = tag
-		} else if range != "*" && range != "" && range != "latest" {
-			common.print_error("No tag of %s matches %s", url, range)
+		} else if !ref_satisfies("", ranges) {
+			if len(ranges) == 1 {
+				common.print_error("No tag of %s matches %s", url, ranges[0])
+			}
 			return {}, false
 		} else {
 			sha, found_head, reached := ls_remote_ref(url, "HEAD")
@@ -289,6 +492,23 @@ resolve_git :: proc(name, spec, url, ref_in, range: string, locked: ^Lock_Entry,
 
 	if !quiet do common.print_info("Installing %s (%s)", name, describe(addon))
 	return install_git(addon)
+}
+
+@(private = "file")
+tag_cache: map[string][dynamic]Remote_Ref
+
+@(private = "file")
+cached_tags :: proc(url: string) -> (tags: [dynamic]Remote_Ref, ok: bool) {
+	if cached, has := tag_cache[url]; has {
+		return cached, true
+	}
+	tags = ls_remote_tags(url) or_return
+	owned := make([dynamic]Remote_Ref)
+	for tag in tags {
+		append(&owned, Remote_Ref{name = strings.clone(tag.name), commit = strings.clone(tag.commit)})
+	}
+	tag_cache[strings.clone(url)] = owned
+	return owned, true
 }
 
 @(private = "file")

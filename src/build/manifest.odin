@@ -40,6 +40,7 @@ Manifest :: struct {
 	version:  string,
 	textures: [dynamic]Texture_Rule,
 	addons:   [dynamic]Addon_Ref,
+	natives:  [dynamic]Native_Lib,
 }
 
 load_manifest :: proc(src_path: string) -> (manifest: Manifest) {
@@ -88,6 +89,12 @@ load_manifest :: proc(src_path: string) -> (manifest: Manifest) {
 	}
 	lua.pop(L, 1)
 
+	lua.getfield(L, -1, "native")
+	if lua.istable(L, -1) {
+		read_native_libs(L, &manifest)
+	}
+	lua.pop(L, 1)
+
 	lua.getfield(L, -1, "assets")
 	if lua.istable(L, -1) {
 		lua.getfield(L, -1, "textures")
@@ -114,6 +121,7 @@ destroy_manifest :: proc(manifest: ^Manifest) {
 		delete(addon.spec)
 	}
 	delete(manifest.addons)
+	destroy_native_libs(manifest)
 	manifest^ = {}
 }
 
