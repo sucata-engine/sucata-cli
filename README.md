@@ -14,14 +14,18 @@ Written in [Odin](https://odin-lang.org/).
 | `sucata update` | Self-update the CLI. |
 | `sucata version` | Print CLI/engine version. |
 
-## Shared Folder
+## Dependencies
 
-- http -> https://github.com/laytan/odin-http
+No shared Odin libs are needed. `sucata update` downloads with libcurl through `vendor:curl`, which ships with Odin:
+
+- **Windows:** the curl libraries come prebuilt with the compiler.
+- **macOS:** links the system libcurl, nothing to install.
+- **Linux:** install the libcurl development package (`libcurl4-openssl-dev` on Debian/Ubuntu, `libcurl-devel` on Fedora, `curl` on Arch). People running the CLI need `libcurl.so.4`, which most distros already have.
 
 ## Setup project
 
-1. Install [odin](https://odin-lang.org/) version: dev-2026-04-nightly:a896fb2
-2. Install the shared libs, you can use `./scripts/install-shared/unix.sh` or `./scripts/install-shared/win.ps1` (it also builds LuaJIT via `scripts/install-luajit`; on Windows run it from a "x64 Native Tools Command Prompt for VS")
+1. Install [odin](https://odin-lang.org/) version: dev-2026-11a
+2. Build LuaJIT, you can use `./scripts/install-shared/unix.sh` or `./scripts/install-shared/win.ps1` (it also builds LuaJIT via `scripts/install-luajit`; on Windows run it from a "x64 Native Tools Command Prompt for VS")
 3. Now you can edit!
 
 ## Build project

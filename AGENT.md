@@ -7,6 +7,7 @@
 Written entirely in [Odin](https://odin-lang.org/).
 
 Responsibilities:
+- `sucata init [folder]` — scaffold a project (`manifest.lua`, `main.lua`, `.gitignore`), never overwriting files.
 - `sucata run <file>` — launch a game (a Lua entry file) through the `sucata-player` binary during development.
 - `sucata build <file>` — package a game's Lua/assets into a distributable, OS-specific executable by cloning `sucata-player` and embedding the assets.
 - `sucata shader build|create` — compile custom `.glsl` shaders (via bundled `sokol-shdc`) into the engine's `.schd` shader format, or scaffold new shader templates.
@@ -22,27 +23,27 @@ sucata-cli/
 │   ├── build-debug/      odin build ... -debug -sanitize:address
 │   ├── build-release/    odin build ... (optimized, no debug flags)
 │   ├── install-luajit/   builds LuaJIT (same pinned commit as sucata-player) into src/luajit/lib/<os>/
-│   └── install-shared/   clones the `http` shared Odin lib into $(odin root)/shared and runs install-luajit
+│   └── install-shared/   removes the old `http` shared lib if present and runs install-luajit
 ├── sokol-shdc/           Prebuilt sokol-shdc compiler binaries (linux, linux-arm, osx, osx-arm)
 ├── assets/               Default engine icons embedded at compile time (icons/*.ico, *.icns, *.png)
 ├── sucata                Compiled CLI binary (build artifact, checked in — not source)
 └── README.md
 ```
 
-Note: unlike `sucata-player`, this project does **not** link `sokol` directly (it never renders anything) — `scripts/install-shared` only clones `odin-http`, not `sokol-odin`. There is no `ols.json` or other project config file here.
+Note: unlike `sucata-player`, this project does **not** link `sokol` directly (it never renders anything) and uses no `shared:` Odin libs. HTTP (only `sucata update`) goes through `vendor:curl`: prebuilt libs on Windows, system libcurl on macOS/Linux (Linux needs the libcurl dev package to build). There is no `ols.json` or other project config file here.
 
 ## Packages under `src/`
 
 | Package | Path | Responsibility |
 |---|---|---|
 | `main` | `src/main.odin` | Entry point. Locates the sibling `sucata-player` binary, queries its `--version`, sets up logging, calls `cli.main()`. |
-| `cli` | `src/cli/` | Command dispatch. `interfaces.odin` defines the `Command` struct (name, handler, subcommands); `cli.odin` recursively resolves subcommands from `os.args`; `main.odin` registers the root command tree (`run`, `build`, `version`, `shader`, `update`). Each subcommand has its own file: `build.odin`, `run.odin`, `shader.odin`, `update.odin`, `version.odin`. |
-| `build` | `src/build/` | Turns a game project into a distributable. `assets.odin` walks Lua `require(...)`/`"src://..."` references, compiles `.lua` files to stripped LuaJIT bytecode (via `lua_compile.odin`, which calls `string.dump(fn, true)` on the embedded LuaJIT VM, so the output matches the LuaJIT inside `sucata-player`), optionally recompresses opaque images as JPEG when `--optimize` is passed (`optimize_images.odin`, skips anything with an alpha channel and never resizes, so atlas UVs stay valid), LZ4-compresses everything into a single `assets.scta` archive (manifest + payload), and returns a SHA-256 hash of it. `engine.odin`'s `clone_engine` copies the prebuilt `sucata-player` binary and appends a `SUCATA_BUILD_<hash>` trailer so the player can find its embedded assets at runtime; it also handles per-OS packaging (Windows: bundles `lua51.dll`/`SDL3.dll`, strips console subsystem, embeds `.ico`; Linux: writes a sidecar icon; macOS: builds a full `.app` bundle). |
+| `cli` | `src/cli/` | Command dispatch. `interfaces.odin` defines the `Command` struct (name, handler, subcommands); `cli.odin` recursively resolves subcommands from `os.args`; `main.odin` registers the root command tree (`init`, `run`, `build`, `version`, `shader`, `update`). Each subcommand has its own file: `init.odin`, `build.odin`, `run.odin`, `shader.odin`, `update.odin`, `version.odin`. |
+| `build` | `src/build/` | Turns a game project into a distributable. `assets.odin` walks Lua `require(...)`/`"src://..."` references, compiles `.lua` files to stripped LuaJIT bytecode (via `lua_compile.odin`, which calls `string.dump(fn, true)` on the embedded LuaJIT VM, so the output matches the LuaJIT inside `sucata-player`), runs every image through `optimize_images.odin` (scales it down to the `max_size` of the matching `manifest.lua` texture rule, with nearest-neighbour or stb_image_resize2 sRGB filtering, and optionally recompresses opaque images as JPEG when `--optimize` is passed), LZ4-compresses each file on its own into a single `assets.scta` archive, and returns a SHA-256 hash of it. Images record their original size in the archive header so the player keeps using it for UVs/atlases. `manifest.odin` loads `manifest.lua` in an empty-environment LuaJIT state (no libs) and resolves texture rules (`default` < globs by length < exact path; `*` stops at `/`, `**` crosses folders). `report.odin` prints the end-of-build table (texture size, file size and VRAM before/after). `engine.odin`'s `clone_engine` copies the prebuilt `sucata-player` binary and appends a `SUCATA_BUILD_<hash>` trailer so the player can find its embedded assets at runtime; it also handles per-OS packaging (Windows: bundles `lua51.dll`/`SDL3.dll`, strips console subsystem, embeds `.ico`; Linux: writes a sidecar icon; macOS: builds a full `.app` bundle). |
 | `luajit` | `src/luajit/` | LuaJIT 2.1 binding (copy of `sucata-player/src/luajit/luajit.odin`; keep both in sync). |
-| `common` | `src/common/` | Small shared types (`Asset_Entry`, `Asset_Archive`) and colored console print helpers (`print_error`, `print_success`, etc). |
+| `common` | `src/common/` | Small shared types (`Asset_Entry`, `Asset_Archive`, `ASSETS_MAGIC`/`ASSETS_VERSION`) and colored console print helpers (`print_error`, `print_success`, etc). `common/assets.odin` must stay identical to `sucata-player/src/common/assets.odin`. |
 | `filesystem` | `src/filesystem/` | Resolves `src://`/`data://`/`build://` virtual paths to real ones; locates the CLI's own folder and the sibling `sucata-player[.exe]` binary; sets up per-OS data directories. |
 | `shader_builder` (dir: `shaderbuilder/`) | `src/shaderbuilder/` | The shader compilation pipeline (see below). |
-| `update` | `src/update/` | Checks the latest published `VERSION` on GitHub and re-runs the public install script (`install_unix.sh` / `install_windows.ps1`) to self-update. |
+| `update` | `src/update/` | Checks the latest published `VERSION` on GitHub (`checker.odin`, `http_get` over `vendor:curl` easy API, 5 s connect / 10 s total timeout) and re-runs the public install script (`install_unix.sh` / `install_windows.ps1` from `raw.githubusercontent.com`) to self-update. |
 
 ## Shader pipeline (`src/shaderbuilder/`)
 
@@ -54,14 +55,22 @@ Input is a hand-written `.glsl` file using `sokol-shdc`'s `@vs`/`@fs`/`@program`
 
 `sucata shader create <file> [--post-processing|-pp] [--font|-f]` (`create.odin`) just scaffolds a starter `.glsl` from a built-in template.
 
+## Asset archive (`assets.scta`, version 2)
+
+```
+"SCTA" | u32 version (LE) = 2 | u64 header size (LE) | header JSON | payload
+```
+
+The header is a JSON array of `Asset_Entry` (`path`, `offset` into the payload, `size` stored, `raw_size`, `compressed`, and `width`/`height` = original image size, 0 for non-images). Each entry is LZ4-compressed independently, or stored raw when compression saves less than ~5%. Archives without the `SCTA` magic are version 1 (u64 header size + JSON + one LZ4 block for everything); the player still reads them.
+
 ## Build/engine assembly
 
 Important: this CLI never compiles the engine from source. `sucata build` **copies** the prebuilt `sucata-player` binary (found next to the CLI executable) and appends a build-header trailer identifying the packaged assets. The real engine build lives in the [sucata-player](../sucata-player/AGENT.md) repo — `sucata-cli` and `sucata-player` are expected to be built and shipped together, with the player binary sitting alongside the CLI binary at runtime.
 
 ## Dev workflow
 
-1. Install Odin (version pinned in `README.md`, currently `dev-2026-04-nightly:a896fb2`).
-2. `./scripts/install-shared/unix.sh` (or `win.ps1`) — clones the `http` shared lib into Odin's `shared:` collection and builds LuaJIT. The LuaJIT commit must match `sucata-player`, since bytecode is only guaranteed to load on the same LuaJIT build.
+1. Install Odin (version pinned in `README.md`, currently `dev-2026-11a`).
+2. `./scripts/install-shared/unix.sh` (or `win.ps1`) — builds LuaJIT (and removes the old `shared:http` lib if present). On Linux install the libcurl dev package first. The LuaJIT commit must match `sucata-player`, since bytecode is only guaranteed to load on the same LuaJIT build.
 3. Build: `./scripts/build-debug/unix.sh` (debug + ASan) or `./scripts/build-release/unix.sh` (optimized). Both invoke `odin build src/ -out:sucata [...]`.
 4. For CLI commands to actually work end-to-end (`run`/`build`), a built `sucata-player` binary must exist alongside the `sucata` binary — build that from the sibling `sucata-player` repo first.
 

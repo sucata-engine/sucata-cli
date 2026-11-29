@@ -31,6 +31,24 @@ BUILD_COMMAND :: Command {
 			}
 		}
 
+		manifest := build.load_manifest(filesystem.location.src)
+		defer build.destroy_manifest(&manifest)
+
+		if manifest.found {
+			common.print_info("Using %s", build.MANIFEST_FILE)
+			if manifest.name != "" {
+				filesystem.location.name = manifest.name
+			}
+			if icon_path == "" && manifest.icon != "" {
+				icon_path = filesystem.get_path(manifest.icon)
+				if !os.exists(icon_path) {
+					common.print_warning("Icon %s from manifest.lua was not found", manifest.icon)
+					delete(icon_path)
+					icon_path = ""
+				}
+			}
+		}
+
 		common.print_info("Building Sucata from main script: %s", filesystem.location.file)
 		if icon_path != "" {
 			common.print_info("Building with icon: %s", icon_path)
@@ -39,15 +57,31 @@ BUILD_COMMAND :: Command {
 		build_path, _ := filepath.join({filesystem.location.build, "build"}, context.allocator)
 		defer delete(build_path)
 		os.make_directory(build_path)
+
+		report := build.Build_Report {
+			manifest_loaded = manifest.found,
+		}
+		defer build.destroy_build_report(&report)
+
 		assets_hash := build.generate_assets(
 			filesystem.location.src,
 			filesystem.location.file,
 			build_path,
 			optimize,
+			&manifest,
+			&report,
 		)
 		defer delete(assets_hash)
 
+		if assets_hash == "" {
+			common.print_error("Build failed: could not package assets")
+			filesystem.uninit_paths()
+			return
+		}
+
 		build.clone_engine(build_path, assets_hash, icon_path)
+
+		build.print_build_report(&report)
 
 		common.print_success("Sucateado! Game builded on %s", build_path)
 

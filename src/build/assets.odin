@@ -4,10 +4,10 @@ import "../common"
 import "../filesystem"
 import "core:bytes"
 import "core:crypto/hash"
+import "core:encoding/endian"
 import "core:encoding/hex"
 import "core:encoding/json"
 import "core:fmt"
-import "core:mem"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
@@ -22,7 +22,9 @@ generate_assets :: proc(
 	src_path: string,
 	main_file: string,
 	output_path: string,
-	optimize: bool = false,
+	optimize: bool,
+	manifest: ^Manifest,
+	report: ^Build_Report,
 ) -> string {
 	files := make([dynamic]string)
 	defer {
@@ -35,6 +37,22 @@ generate_assets :: proc(
 	}
 
 	collect_paths(main_file, &files)
+
+	manifest_path, _ := filepath.join({src_path, MANIFEST_FILE}, context.allocator)
+	if os.exists(manifest_path) && !contains_file(manifest_path, &files) {
+		append(&files, manifest_path)
+	} else {
+		delete(manifest_path)
+	}
+
+	if strings.has_prefix(manifest.icon, "src://") {
+		icon_file := filesystem.get_path(manifest.icon)
+		if os.exists(icon_file) && !contains_file(icon_file, &files) {
+			append(&files, icon_file)
+		} else {
+			delete(icon_file)
+		}
+	}
 
 	common.print_info("Packaging assets...")
 	common.print_info("Found %d files to package. src: %s", len(files), src_path)
@@ -59,11 +77,9 @@ generate_assets :: proc(
 		delete(entries)
 	}
 
-	buf: bytes.Buffer
-	bytes.buffer_init_allocator(&buf, 0, 0, context.allocator)
-	defer bytes.buffer_destroy(&buf)
-
-	total_size := 0
+	payload: bytes.Buffer
+	bytes.buffer_init_allocator(&payload, 0, 0, context.allocator)
+	defer bytes.buffer_destroy(&payload)
 
 	for file in files {
 		source_file := file
@@ -95,7 +111,7 @@ generate_assets :: proc(
 		rel_path, rel_err := filepath.rel(src_path, file)
 		if rel_err != nil {
 			delete(rel_path)
-			rel_path = file
+			rel_path = strings.clone(file)
 		}
 		if main_file == file {
 			delete(rel_path)
@@ -113,85 +129,135 @@ generate_assets :: proc(
 			rel_path = shader_rel_path
 		}
 
-		final_data: []byte
-		bytecode_buf: [dynamic]byte
-		is_bytecode := false
-		is_compressed_image := false
+		entry := common.Asset_Entry {
+			path = rel_path,
+		}
 
-		is_lua := strings.has_suffix(file, ".lua")
-		if is_lua {
+		final_data := data
+		owned: [dynamic]byte
+		owned_image: []byte
+		defer delete(owned)
+		defer delete(owned_image)
+
+		if strings.has_suffix(file, ".lua") {
 			bc, compiled := compile_lua_to_bytecode(L, data, rel_path)
 			if compiled {
-				bytecode_buf = bc
-				final_data = bytecode_buf[:]
-				is_bytecode = true
+				owned = bc
+				final_data = owned[:]
 				common.print_info("  [lua] %s -> bytecode (%d bytes)", rel_path, len(bc))
 			} else {
 				common.print_warning("  [lua] %s compile failed, using source", rel_path)
-				final_data = data
 			}
-		} else {
-			final_data = data
-			if optimize {
-				compressed, was_compressed := compress_image(rel_path, data)
-				if was_compressed {
-					final_data = compressed
-					is_compressed_image = true
+		} else if is_image_file(rel_path) {
+			asset_path := strings.concatenate({"src://", rel_path}, context.temp_allocator)
+			settings := resolve_texture_settings(manifest, asset_path)
+			processed, allocated, image_report, is_image := process_image(
+				rel_path,
+				data,
+				settings,
+				optimize,
+			)
+			if allocated {
+				owned_image = processed
+				final_data = processed
+				if image_report.resized {
+					common.print_info(
+						"  [image] %s %dx%d -> %dx%d (%s)",
+						rel_path,
+						image_report.src_w,
+						image_report.src_h,
+						image_report.out_w,
+						image_report.out_h,
+						settings.filter == .Nearest ? "nearest" : "smooth",
+					)
+				} else {
+					common.print_info(
+						"  [image] %s -> jpg (%d bytes -> %d bytes)",
+						rel_path,
+						image_report.bytes_before,
+						image_report.bytes_after,
+					)
 				}
 			}
+			if is_image {
+				entry.width = image_report.src_w
+				entry.height = image_report.src_h
+				image_report.path = strings.clone(rel_path)
+				append(&report.images, image_report)
+			}
 		}
 
-		defer if is_bytecode {
-			delete(bytecode_buf)
-		}
-		defer if is_compressed_image {
-			delete(final_data)
+		entry.raw_size = len(final_data)
+		entry.offset = bytes.buffer_length(&payload)
+
+		stored := final_data
+		compressed_buf: []byte
+		defer delete(compressed_buf)
+
+		if len(final_data) > 0 {
+			bound := lz4.compressBound(i32(len(final_data)))
+			compressed_buf = make([]byte, bound)
+			compressed_size := lz4.compress_default(
+				raw_data(final_data),
+				raw_data(compressed_buf),
+				i32(len(final_data)),
+				bound,
+			)
+			if compressed_size > 0 &&
+			   int(compressed_size) + int(compressed_size) / 20 < len(final_data) {
+				stored = compressed_buf[:compressed_size]
+				entry.compressed = true
+			}
 		}
 
-		entry := common.Asset_Entry {
-			path   = rel_path,
-			size   = len(final_data),
-			offset = total_size,
-		}
+		entry.size = len(stored)
+		bytes.buffer_write(&payload, stored)
 		append(&entries, entry)
 
-		bytes.buffer_write(&buf, final_data)
-		total_size += len(final_data)
+		report.asset_count += 1
+		report.source_bytes += len(data)
+		report.raw_bytes += len(final_data)
+		if entry.compressed {
+			report.stored_lz4 += 1
+		} else {
+			report.stored_raw += 1
+		}
 	}
-
-	uncompressed_data := bytes.buffer_to_bytes(&buf)
-
-	max_compressed_size := lz4.compressBound(cast(i32)len(uncompressed_data))
-	compressed_buffer := make([]byte, max_compressed_size)
-	defer delete(compressed_buffer)
-
-	compressed_size := lz4.compress_default(
-		raw_data(uncompressed_data),
-		raw_data(compressed_buffer),
-		cast(i32)len(uncompressed_data),
-		max_compressed_size,
-	)
-
-	archive_data := compressed_buffer[:compressed_size]
 
 	output_file_path, _ := filepath.join({output_path, DEFAULT_ASSETS_PATH}, context.allocator)
 	defer delete(output_file_path)
-	output_handle, open_err := os.open(output_file_path, os.O_WRONLY | os.O_CREATE | os.O_TRUNC)
-	defer os.close(output_handle)
 
 	json_data, json_err := json.marshal(entries[:])
 	defer delete(json_data)
+	if json_err != nil {
+		common.print_error("Failed to encode asset header: %v", json_err)
+		return ""
+	}
 
-	header_size := u64(len(json_data))
-	header_bytes := mem.ptr_to_bytes(&header_size)
+	archive: bytes.Buffer
+	bytes.buffer_init_allocator(&archive, 0, 0, context.allocator)
+	defer bytes.buffer_destroy(&archive)
 
-	os.write(output_handle, header_bytes)
-	os.write(output_handle, json_data)
-	os.write(output_handle, archive_data)
+	version_bytes: [4]byte
+	endian.put_u32(version_bytes[:], .Little, common.ASSETS_VERSION)
+	header_size_bytes: [8]byte
+	endian.put_u64(header_size_bytes[:], .Little, u64(len(json_data)))
 
-	hash_string := get_assets_hash(output_file_path)
+	bytes.buffer_write_string(&archive, common.ASSETS_MAGIC)
+	bytes.buffer_write(&archive, version_bytes[:])
+	bytes.buffer_write(&archive, header_size_bytes[:])
+	bytes.buffer_write(&archive, json_data)
+	bytes.buffer_write(&archive, bytes.buffer_to_bytes(&payload))
 
-	return hash_string
+	if write_err := os.write_entire_file(output_file_path, bytes.buffer_to_bytes(&archive));
+	   write_err != nil {
+		common.print_error("Failed to write %s: %v", output_file_path, write_err)
+		return ""
+	}
+
+	report.packed_bytes = bytes.buffer_length(&archive)
+
+	return get_assets_hash(output_file_path)
 }
 
 get_assets_hash :: proc(assets_path: string) -> string {
