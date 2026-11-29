@@ -497,11 +497,7 @@ sucata.window = {
   get_window_icon = function()
     return win.icon
   end,
-  show_debug_info = function(show)
-    if show then
-      unsupported("sucata.window.show_debug_info")
-    end
-  end,
+  show_debug_info = function() end,
   on_init = function(callback)
     init_callback = callback
   end,
