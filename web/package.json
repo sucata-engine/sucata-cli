@@ -1,7 +1,7 @@
 {
   "name": "sucata-js",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.1.2",
   "description": "SucataJS: the web runtime used by sucata build --target web",
   "type": "module",
   "scripts": {
