@@ -202,6 +202,27 @@ class Game {
       },
       quit: () => { this.running = false; this.overlay.textContent = "Game over"; this.overlay.hidden = false; },
       pad_name: (slot) => navigator.getGamepads?.()[slot]?.id ?? "",
+      pad_rumble: (slot, triggers, a, b, ms) => {
+        const actuator = navigator.getGamepads?.()[slot]?.vibrationActuator;
+        if (!actuator) return false;
+        const type = triggers ? "trigger-rumble" : "dual-rumble";
+        if (actuator.effects && !actuator.effects.includes(type)) return false;
+        if (ms <= 0) {
+          actuator.reset?.().catch(() => {});
+          return true;
+        }
+        const params = triggers
+          ? { duration: ms, leftTrigger: a, rightTrigger: b }
+          : { duration: ms, strongMagnitude: a, weakMagnitude: b };
+        actuator.playEffect(type, params).catch(() => {});
+        return true;
+      },
+      pad_can_rumble: (slot, triggers) => {
+        const actuator = navigator.getGamepads?.()[slot]?.vibrationActuator;
+        if (!actuator) return false;
+        const type = triggers ? "trigger-rumble" : "dual-rumble";
+        return actuator.effects ? actuator.effects.includes(type) : !triggers;
+      },
       audio_play: (path, volume, pitch, group, loop) => a.play(path, volume, pitch, group, loop),
       audio_stop: (id) => a.stop(id),
       audio_pause: (id) => a.pause(id),

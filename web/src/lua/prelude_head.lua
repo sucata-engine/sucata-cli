@@ -150,6 +150,12 @@ sucata._gamepad_axes = { left_x = 0, left_y = 1, right_x = 2, right_y = 3, trigg
 sucata._gamepad_name = function(slot)
   return js.pad_name(slot)
 end
+sucata._gamepad_rumble = function(slot, triggers, a, b, ms)
+  return js.pad_rumble(slot, triggers and true or false, a, b, ms) == true
+end
+sucata._gamepad_can_rumble = function(slot, triggers)
+  return js.pad_can_rumble(slot, triggers and true or false) == true
+end
 
 local graphic = {}
 sucata.graphic = graphic
