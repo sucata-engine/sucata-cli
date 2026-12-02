@@ -38,6 +38,13 @@ RUNTIME_FILES := [Target][]string {
 	.Web     = {},
 }
 
+RUNTIME_LIBRARIES := [Target][]string {
+	.Windows = {},
+	.Macos   = {"libSDL3.0.dylib"},
+	.Linux   = {"libSDL3.so.0"},
+	.Web     = {},
+}
+
 RELEASES_URL :: "https://github.com/sucata-engine/sucata-engine/releases/download"
 
 host_target :: proc() -> Target {
@@ -100,6 +107,10 @@ runtime_player_name :: proc(target: Target) -> string {
 
 runtime_files :: proc(target: Target) -> []string {
 	return RUNTIME_FILES[target]
+}
+
+runtime_libraries :: proc(target: Target) -> []string {
+	return RUNTIME_LIBRARIES[target]
 }
 
 sucata_home :: proc(allocator := context.allocator) -> string {
@@ -212,6 +223,26 @@ extract_runtime :: proc(target: Target, archive: []byte, dir: string) -> bool {
 		if !found {
 			common.print_error("The runtime archive has no %s", name)
 			return false
+		}
+	}
+
+	for name in RUNTIME_LIBRARIES[target] {
+		for entry in entries {
+			if filepath.base(entry.name) != name || strings.has_suffix(entry.name, "/") {
+				continue
+			}
+			content, extracted := zip_extract(archive, entry)
+			if !extracted {
+				common.print_error("Could not extract %s from the runtime archive", name)
+				return false
+			}
+			defer delete(content)
+			path, _ := filepath.join({dir, name}, context.temp_allocator)
+			if err := os.write_entire_file(path, content, os.Permissions_All); err != nil {
+				common.print_error("Could not write %s: %v", path, err)
+				return false
+			}
+			break
 		}
 	}
 

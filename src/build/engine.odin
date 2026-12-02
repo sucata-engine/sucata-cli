@@ -43,6 +43,7 @@ clone_engine :: proc(
 
 	if target == .Macos {
 		create_macos_app_bundle(output_dir, engine_name, engine_data, assets_hash, icon_path)
+		copy_runtime_libraries(runtime_dir, native_output_dir(output_dir, target), target)
 		return true
 	}
 
@@ -69,6 +70,7 @@ clone_engine :: proc(
 			embed_windows_default_icon(output_path)
 		}
 	case .Linux:
+		copy_runtime_libraries(runtime_dir, output_dir, target)
 		if icon_path != "" {
 			embed_linux_icon(output_path, icon_path)
 		} else {
@@ -77,6 +79,23 @@ clone_engine :: proc(
 	}
 
 	return true
+}
+
+@(private = "file")
+copy_runtime_libraries :: proc(runtime_dir: string, output_dir: string, target: Target) {
+	for name in runtime_libraries(target) {
+		source_path, _ := filepath.join({runtime_dir, name}, context.temp_allocator)
+		if !os.exists(source_path) {
+			common.print_warning(
+				"%s was not found next to the %s runtime in %s; the game will only run where it is installed",
+				name,
+				TARGET_NAMES[target],
+				runtime_dir,
+			)
+			continue
+		}
+		copy_runtime_file(runtime_dir, output_dir, name)
+	}
 }
 
 @(private = "file")
